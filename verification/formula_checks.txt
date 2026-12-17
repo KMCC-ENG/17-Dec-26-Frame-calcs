@@ -1,0 +1,1 @@
+222 / 222 formulas parsed. KaTeX 0.19.1. Four-layer worksheet in planar and free coupled modes at 32 divisions.
