@@ -24,14 +24,14 @@ def test_project_is_one_editable_json_file():
     assert projects.filename(doc)=='Plant _ Unit 3.project.json'
     data=projects.encode(doc)
     assert json.loads(data)==projects.decode(data)==doc
-    assert len(doc['calculations'])==6
+    assert len(doc['calculations'])==8
     assert all(set(row)=={'id','kind','name','inputs'} for row in doc['calculations'])
     assert projects.decode(b'\xef\xbb\xbf'+data)==doc
 
 
 def test_duplicate_compute_names_nested_data_and_rename():
     doc=sample()
-    record=doc['calculations'][-1]
+    record=next(r for r in doc['calculations'] if r['kind']=='shipping_frame')
     frame=json.loads((ROOT/'tests'/'fixtures'/'two_layer_frame.json').read_text())
     updated,ident=projects.put(doc,record['kind'],'new name',frame,record['id'])
     assert ident==record['id']
