@@ -37,7 +37,7 @@
 .st-key-project_landing h3 {font-size:1.35rem;letter-spacing:-.02em;padding:0}
 .st-key-project_landing [data-testid="stFileUploaderDropzone"] {min-height:4.25rem;padding:.65rem}
 .st-key-project_landing [data-testid="stCaptionContainer"] p {font-size:.93rem;color:#48627b}
-.st-key-suite_homepage h1 {margin:0!important;padding:.4rem 0 0!important;font-size:clamp(1.85rem,3.35vw,3.25rem)!important;overflow-wrap:anywhere}
+.st-key-suite_homepage h1 {margin:0!important;padding:.4rem 0 0!important;font-size:clamp(1.7rem,2.6vw,2.45rem)!important;overflow-wrap:anywhere}
 .project-eyebrow {margin-top:.95rem}
 [class*="st-key-file_"] button {justify-content:flex-start; text-align:left; border-color:#d3e0ea; color:#193f62}
 [class*="st-key-file_"] button p {overflow-wrap:anywhere; text-align:left}
