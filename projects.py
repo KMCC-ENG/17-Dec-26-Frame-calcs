@@ -5,7 +5,8 @@ from uuid import uuid4
 from calculation_data import validate
 
 SCHEMA = "engineering-calculators/project/1"
-KINDS = ("coil_cg", "tube_load", "shipping_frame")
+LUG_SCHEMA = "lifting-lug-analyzer/project/1"
+KINDS = ("coil_cg", "tube_load", "shipping_frame", "lifting_lug")
 MAX_BYTES = 25_000_000
 MAX_NAME = 100
 
@@ -32,10 +33,14 @@ def get_record(project, ident):
 
 def suggest_copy(project, record):
     names = {r["name"].casefold() for r in project["calculations"] if r["kind"]==record["kind"]}
+    return _copy_name(record["name"], names)
+
+
+def _copy_name(original, names):
     i = 1
     while True:
         suffix = " (copy)" if i==1 else f" (copy {i})"
-        name = record["name"][:MAX_NAME-len(suffix)].rstrip()+suffix
+        name = original[:MAX_NAME-len(suffix)].rstrip()+suffix
         if name.casefold() not in names:
             return name
         i += 1
@@ -66,7 +71,10 @@ def delete(project, ident):
 
 
 def encode(project):
-    raw = json.dumps(project, ensure_ascii=False, allow_nan=False, separators=(",",":")).encode("utf-8")
+    try:
+        raw = json.dumps(project, ensure_ascii=False, allow_nan=False, separators=(",",":")).encode("utf-8")
+    except (UnicodeError, TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Check the project text and numerical entries.") from exc
     if len(raw)>MAX_BYTES:
         raise ValueError("This project exceeds 25 MB. Save large designs in separate projects.")
     return raw
@@ -74,7 +82,9 @@ def encode(project):
 
 def filename(project):
     stem = re.sub(r'[<>:"/\\|?*]', "_", project["name"]).strip(" .")
-    return (stem or "Assembly")+".project.json"
+    if re.fullmatch(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])", stem.split(".")[0], re.IGNORECASE):
+        stem = "_" + stem
+    return (stem or "Assembly") + ".project.json"
 
 
 def _unique(pairs):
@@ -96,12 +106,16 @@ def decode(raw):
         raise ValueError("Select a non-empty project file up to 25 MB.")
     try:
         src=json.loads(raw.decode('utf-8-sig'),object_pairs_hook=_unique,parse_constant=_bad_number)
-        if not isinstance(src,dict) or src.get('schema')!=SCHEMA:
+        if not isinstance(src,dict) or src.get('schema') not in (SCHEMA, LUG_SCHEMA):
+            if isinstance(src,dict) and src.get('schema')=='lifting-lug-analyzer/design/1':
+                raise ValueError("This is one lug design. Open Lifting Lug Analyzer within a project and upload it under Saved designs.")
             if isinstance(src,dict) and src.get('schema')=='frame-load-analyzer/1':
                 raise ValueError("This is a single frame design. Create a project and open Shipping Frame Load Analyzer, then upload it under Saved designs.")
-            raise ValueError("Choose an Engineering Calculators project file created by Download project.")
+            raise ValueError("Choose an Engineering Calculators or Lifting Lug Analyzer project file.")
         if set(src)!={"schema","name","calculations"} or not isinstance(src["calculations"],list):
             raise ValueError("Invalid project structure.")
+        # Both source formats store editable inputs. Always export in the shared format.
+        allowed = ("lifting_lug",) if src["schema"] == LUG_SCHEMA else KINDS
         project=new_project(src["name"])
         ids=set()
         names=set()
@@ -109,7 +123,7 @@ def decode(raw):
             if not isinstance(r,dict) or set(r)!={"id","name","kind","inputs"}:
                 raise ValueError(f"Calculation {i} has missing or unexpected fields.")
             name,kind,ident=clean_name(r["name"]),r["kind"],r["id"]
-            if kind not in KINDS or not isinstance(ident,str) or not re.fullmatch(r"[a-f0-9]{32}",ident):
+            if kind not in allowed or not isinstance(ident,str) or not re.fullmatch(r"[a-f0-9]{32}",ident):
                 raise ValueError(f"Calculation {i} has an invalid type or ID.")
             if ident in ids or (kind,name.casefold()) in names:
                 raise ValueError("Two calculations share an ID or a name within the same calculator.")
@@ -124,3 +138,22 @@ def decode(raw):
         return project
     except (UnicodeError,json.JSONDecodeError,ArithmeticError,RecursionError,TypeError,KeyError,IndexError,AttributeError) as exc:
         raise ValueError("The project file is malformed. Choose an intact downloaded copy.") from exc
+
+def import_lugs(project, raw):
+    """Add copies of lug checks atomically. Never overwrite a saved calculation."""
+    rows = decode(raw)["calculations"]
+    if not rows or any(row["kind"] != "lifting_lug" for row in rows):
+        raise ValueError("Upload a project containing only lifting lug calculations.")
+    existing = {r["name"].casefold() for r in project["calculations"] if r["kind"] == "lifting_lug"}
+    # Reserve original names as well, so a generated name cannot shadow a later import.
+    used = existing | {r["name"].casefold() for r in rows}
+    copies = []
+    for row in rows:
+        name = row["name"]
+        if name.casefold() in existing:
+            name = _copy_name(name, used)
+            used.add(name.casefold())
+        copies.append(dict(row, id=uuid4().hex, name=name))
+    updated = dict(project, calculations=project["calculations"] + copies)
+    encode(updated)
+    return updated

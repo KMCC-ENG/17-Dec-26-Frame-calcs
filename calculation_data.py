@@ -25,8 +25,8 @@ _GROUPS = {
 
 
 def is_calculator_key(key):
-    """Whether a session field belongs to one of the three calculator views."""
-    return (key.startswith(("cg_", "sf_", "force_", "diagram_"))
+    """Whether a session field belongs to one of the calculator views."""
+    return (key.startswith(("cg_", "sf_", "lug_", "force_", "diagram_"))
             or key.partition("__")[0] in _TUBE
             or key == "decimal_errors"
             or key in {"next_force_id", "add_force", "calculate", "reset_inputs", "download_csv"})
@@ -62,6 +62,9 @@ def _input_keys(kind, data):
 
 def capture(kind, state):
     """Copy initialized inputs without holding any references to live widgets."""
+    if kind == "lifting_lug":
+        from lug_engine import new_model
+        return deepcopy(state["lug_model"]) if "lug_model" in state else new_model()
     if kind == "shipping_frame":
         from frame_models import default_model
         return deepcopy(state["sf_model"]) if "sf_model" in state else default_model()
@@ -142,6 +145,9 @@ def validate(kind, data):
     """
     if not isinstance(data, dict):
         raise ValueError("Calculation inputs must be a JSON object.")
+    if kind == "lifting_lug":
+        from lug_engine import validate_model
+        return validate_model(deepcopy(data))
     if kind == "shipping_frame":
         return _check_frame(data)
     fields, ids_key, _, prefix = _fields(kind)
@@ -173,6 +179,11 @@ def validate(kind, data):
 
 def restore(kind, data, state):
     """Seed a cleared calculator. No session keys are set until validation passes."""
+    if kind == "lifting_lug":
+        from lug_engine import new_model
+        state["lug_model"] = new_model() if data is None else validate(kind, data)
+        state["lug_project_recalculate"] = data is not None
+        return
     inputs = validate(kind, data)
     if kind == "shipping_frame":
         state["sf_model"] = inputs

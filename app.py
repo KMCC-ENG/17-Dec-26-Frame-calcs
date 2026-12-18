@@ -1,4 +1,4 @@
-"""Single entry point for the three independent Streamlit calculators."""
+"""Single entry point for the four independent Streamlit calculators."""
 
 from base64 import b64encode
 from importlib import import_module
@@ -18,10 +18,11 @@ CALCULATORS = {
     "coil_cg": ("Coil Center of Gravity", "tube_cg_calculator"),
     "tube_load": ("Tube Load Analyzer", "beam_stress_calculator"),
     "shipping_frame": ("Shipping Frame Load Analyzer", "shipping_frame_calculator"),
+    "lifting_lug": ("Lifting Lug Analyzer", "lifting_lug_calculator"),
 }
 DISCLAIMER = """This app provides engineering estimates using simplified structural models. Results depend on the accuracy of the inputs and selected assumptions. Software errors and modeling limitations may produce inaccurate results.
 
-The user should independently verify the model and results before they are used for fabrication.
+The lifting lug check covers local pin-hole loading in a straight, static lift. A passing check does not establish the rated capacity of the frame or rigging. Independently verify the model and results before fabrication or use.
 
 By clicking **OK**, you acknowledge these limitations and the need to verify the results for the intended use."""
 
@@ -38,8 +39,9 @@ def show_disclaimer():
 def homepage_style():
     css = (ASSETS / "home.css").read_text(encoding="utf-8")
     for name in CALCULATORS:
-        picture = b64encode((ASSETS / f"home_{name}.png").read_bytes()).decode("ascii")
-        css += f'\n.st-key-open_{name} button::before {{ background-image: url("data:image/png;base64,{picture}"); }}'
+        suffix, mime = ("svg", "svg+xml") if name == "lifting_lug" else ("png", "png")
+        picture = b64encode((ASSETS / f"home_{name}.{suffix}").read_bytes()).decode("ascii")
+        css += f'\n.st-key-open_{name} button::before {{ background-image: url("data:image/{mime};base64,{picture}"); }}'
     return f"<style>{css}</style>"
 
 
@@ -86,7 +88,7 @@ def landing():
                         st.error(literal(exc))
         with right.container(border=True, key="open_project_card"):
             st.subheader("Open a saved project", anchor=False)
-            st.caption("Upload the project file you downloaded previously.")
+            st.caption("Open a saved project or a standalone .lug.project.json file.")
             upload = st.file_uploader("Project JSON file", type=["json"], key="suite_project_upload",
                                       label_visibility="collapsed", max_upload_size=25)
             if st.button("Open project", key="suite_load", disabled=upload is None,
@@ -168,6 +170,35 @@ def _saved_list(kind, project):
             _manage_record(row)
 
 
+def _import_lugs(project):
+    state = st.session_state
+    if state.suite_action != ("Import lugs", None):
+        if st.button("Import lug project", type="tertiary", icon=":material/file_upload:",
+                     key="suite_add_lugs"):
+            state.suite_action = ("Import lugs", None)
+            st.rerun()
+        return
+    with st.container(border=True):
+        st.caption("Add all checks from a .lug.project.json file. Duplicate names get a copy suffix.")
+        upload = st.file_uploader("Lug project", type=["json"], key="suite_lugs_upload",
+                                  label_visibility="collapsed", max_upload_size=25)
+        with st.container(horizontal=True):
+            apply = st.button("Add checks", type="primary", key="suite_lugs_confirm", disabled=upload is None)
+            if st.button("Cancel", key="suite_lugs_cancel"):
+                state.suite_action = None
+                st.rerun()
+        if apply:
+            try:
+                updated = projects.import_lugs(project, upload.getvalue())
+            except ValueError as exc:
+                st.error(literal(exc))
+            else:
+                state.suite_project = updated
+                state.suite_pending_download = True
+                state.suite_action = None
+                st.rerun()
+
+
 def _downloaded():
     st.session_state.suite_pending_download = False
 
@@ -188,8 +219,6 @@ def homepage(project):
         with st.container(horizontal=True, vertical_alignment="center"):
             leave = st.button("Projects", key="suite_projects", icon=":material/arrow_back:")
             st.space("stretch")
-            if state.suite_pending_download:
-                st.badge("Changes to download", color="orange", icon=":material/save_alt:")
             st.download_button("Download project", data=projects.encode(project),
                                file_name=projects.filename(project), mime="application/json",
                                icon=":material/download:", type="primary", key="suite_download",
@@ -209,11 +238,15 @@ def homepage(project):
             return
         st.html(f'<div class="project-eyebrow">ENGINEERING CALCULATORS</div><h1>{escape(project["name"])}</h1>')
         st.write("Select a calculator to start a new calculation, or open a saved calculation below.")
-        for column, (kind, (title, _)) in zip(st.columns(3, gap="medium"), CALCULATORS.items()):
-            with column:
-                st.button(title, key=f"open_{kind}", on_click=_start_calculation,
-                          args=(kind,), width="stretch", wrap=True)
-                _saved_list(kind, project)
+        with st.container(key="calculator_grid"):
+            columns = st.columns(len(CALCULATORS), gap="medium")
+            for column, (kind, (title, _)) in zip(columns, CALCULATORS.items()):
+                with column:
+                    st.button(title, key=f"open_{kind}", on_click=_start_calculation,
+                              args=(kind,), width="stretch", wrap=True)
+                    _saved_list(kind, project)
+                    if kind == "lifting_lug":
+                        _import_lugs(project)
 
 
 def _save(kind, data, name, ident):

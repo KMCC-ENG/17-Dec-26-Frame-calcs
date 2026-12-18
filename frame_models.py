@@ -118,6 +118,9 @@ def reset_tab(model,tab):
   for key in ['allowable_beam','allowable_rod']:model['loading'][key]=defaults['loading'][key]
  elif tab=='Analysis':model['analysis']=defaults['analysis']
  else:raise ValueError('Unknown input tab: '+str(tab))
+ if 'simple' in model['analysis']:
+  from simple_config import sync
+  sync(model,model['analysis']['simple'])
  return model
 
 def two_layer_example(loaded=True):
@@ -327,6 +330,9 @@ def load_model(text,*,notices=None):
   if not finite(m):raise ModelError('All numeric inputs must be finite.')
  except (OverflowError,RecursionError) as e:raise ModelError('Saved data exceed the supported numeric or nesting limits.') from e
  _validate_saved_controls(m)
+ if 'method' in m['analysis'] or 'simple' in m['analysis']:
+  from simple_config import validate_config
+  validate_config(m)
  # The previous automatic placement used the unrotated bar's thickness.
  # Rebuild explicit automatic offsets in saved designs, including when the
  # model is loaded directly into Python without running the UI.

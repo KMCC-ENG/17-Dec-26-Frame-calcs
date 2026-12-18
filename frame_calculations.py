@@ -20,7 +20,7 @@ def render_calculations(s):
  st.caption('Equations → substitutions → results. All forces are lbf, lengths in inches, stresses in psi. Upward forces and counterclockwise couples are positive.')
  m=s.model;lo=m['loading'];mat=m['materials']['frame'];rm=m['materials']['rod'];fac=lo['factor']
  coupled=m['analysis'].get('coupled_bending',False)
- st.write('Bending model — '+s.checks['bending_mode'])
+ st.write('Bending model — '+s.checks['bending_mode'].replace('Simplified planar bending','Planar bending'))
  if coupled:
   st.write('Free lateral bending with zero-reaction reference conditions.' if m['analysis'].get('free_lateral',True) else 'Lateral displacement and/or bending rotation restrained at the user-entered stations.')
   st.caption('Member free-body diagrams use the vertical plane. Lateral-restraint reactions are tabulated separately.')

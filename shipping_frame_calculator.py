@@ -56,12 +56,12 @@ def reset_inputs(tab):
  groups={
   'Design':('sf_beam_','sf_coil_','sf_share_','sf_rod_','sf_pin_','sf_block_','sf_inspect_','sf_editor','sf_extra_','sf_constraint_'),
   'Loading':('sf_load_','sf_share_','sf_extra_'),
-  'Material':('sf_mat_','sf_allow_'),'Analysis':('sf_lateral_','sf_constraint_')}
+  'Material':('sf_mat_','sf_allow_'),'Analysis':('sf_lateral_','sf_constraint_','sf_iso_','sf_method')}
  exact={'Design':{'sf_layer_count','sf_active_beam','sf_selected_beam'},
         'Loading':set(),'Material':set(),
         'Analysis':{'sf_mesh','sf_shear','sf_curve_resolution','sf_coupled_bending','sf_free_lateral'}}
  for k in list(st.session_state):
-  if k.startswith(groups[tab]) or k in exact[tab] or k in {'sf_solution','sf_solution_digest','sf_mesh_result'}:del st.session_state[k]
+  if k.startswith(groups[tab]+('sf_iso_',)) or k in exact[tab] or k in {'sf_solution','sf_solution_digest','sf_mesh_result'}:del st.session_state[k]
  if tab=='Design':
   st.session_state.sf_epoch=st.session_state.get('sf_epoch',0)+1
   st.session_state.sf_editor_open=False
@@ -109,7 +109,7 @@ def remove_beam_layer(bid):
  index=next((i for i,b in enumerate(m['beams']) if b['id']==bid),None)
  if index is None:return
  m['beams'].pop(index)
- prefixes=['sf_beam_'+bid+'_','sf_inspect_'+bid+'_']
+ prefixes=['sf_beam_'+bid+'_','sf_inspect_'+bid+'_','sf_iso_']
  # Remove attachments and their widget values so a subsequently reused ID
  # starts with fresh inputs rather than inheriting the deleted object's data.
  for kind,prefix in [('rods','sf_rod_'),('pins','sf_pin_'),('blocks','sf_block_'),('loads','sf_extra_')]:
@@ -178,13 +178,17 @@ def choose(label,choices,current,key,**kw):
  import streamlit as st
  if key in st.session_state and st.session_state[key] not in choices:del st.session_state[key]
  if key not in st.session_state:st.session_state[key]=current if current in choices else None
- return st.selectbox(label,choices,index=None,key=key,placeholder='Select an option',persist_state='session',**beam_callback(key),**kw)
+ required=(key=='sf_method' or (key.startswith('sf_iso_') and not key.endswith('_beam') and key!='sf_iso_new_target'))
+ return st.selectbox(label,choices,index=0 if required else None,key=key,placeholder='Select an option',persist_state='session',**beam_callback(key),**kw)
 
 def delete_object(kind,ident):
  import streamlit as st
  m=st.session_state.sf_model;m[kind]=[q for q in m[kind] if q['id']!=ident]
  # The frame reuses the first available ID when a new item is added.
  # Discard this item's session-persistent fields as part of the same removal.
+ if kind in ('coils','loads'):
+  for key in list(st.session_state):
+   if key.startswith('sf_iso_'):del st.session_state[key]
  namespaces={'coils':'sf_coil_','rods':'sf_rod_','pins':'sf_pin_','blocks':'sf_block_','loads':'sf_extra_'}
  prefix=namespaces[kind]+ident+'_'
  for key in list(st.session_state):
@@ -252,9 +256,11 @@ def beam_editor(m,b):
  elif typ=='Custom properties':
   st.caption('Manual properties have no outline for cuts, blocks or beam-to-beam bearing. The planar property check uses the envelope width. Coupled bending uses the left and right distances. The interference check requires vertical clearance from other beams regardless of width. Draw the actual profile for beam-to-beam contact.')
   p=b['manual']
+  if m['analysis'].get('method')=='simplified':st.caption('For planar beam analysis, enter A, Ixx and both extreme fibre distances. Effective shear area and width are optional here.')
   for key,label in [('A','Area A (in²)'),('I','Bending Ixx (in⁴)'),('ctop','Neutral axis to top (in)'),('cbottom','Neutral axis to bottom (in)'),('As','Effective shear area (in²)'),('width','Envelope width (in)')]:
    p[key]=ninput(label,p.get(key),prefix+'_manual_'+key,step=.5 if key in ['ctop','cbottom','width'] else .01,minimum=.000001,format='%.6f')
-  if m['analysis'].get('coupled_bending'):
+  simple=m['analysis'].get('method')=='simplified'
+  if (simple and m['analysis']['simple'].get('free')) or (not simple and m['analysis'].get('coupled_bending')):
    st.caption('Coupled bending uses both inertias and their product. Manual stresses use a bounding rectangle envelope. Draw the section for exact material-fiber peaks.')
    for key,label in [('Iyy','Lateral bending Iyy (in⁴)'),('Izy','Product of inertia Iyz (in⁴)'),('cleft','Centroid to left edge (in)'),('cright','Centroid to right edge (in)'),('Asz','Lateral effective shear area (in²)')]:
     p[key]=ninput(label,p.get(key),prefix+'_manual_'+key,step=.01,minimum=None if key=='Izy' else .000001,format='%.6f')
@@ -386,7 +392,9 @@ def loading_panel(m):
  q['equal_frames']=bound_checkbox('Share package weight equally between frames',value=q['equal_frames'],persist_state="session", key='sf_load_equalframes')
  if not q['equal_frames']:q['frame_share']=ninput('Share carried by this frame (0–1)',q['frame_share'],'sf_load_share',step=.05,minimum=0.,maximum=1.,format='%.4f')
  share=1/q['frames'] if q['equal_frames'] else q['frame_share']
- if q['coil_weight'] is not None and share is not None:st.caption(f'Assigned coil weight: {num(q["coil_weight"]*share,3)} lbf per analyzed frame, before load multiplier.')
+ if m['analysis'].get('method')=='simplified':
+  st.info('Analysis controls the package allocation, frame weight source and lift reactions for the simplified method. Detailed self-weight and equal-hole settings are retained.')
+ elif q['coil_weight'] is not None and share is not None:st.caption(f'Assigned coil weight: {num(q["coil_weight"]*share,3)} lbf per analyzed frame, before load multiplier.')
  with st.expander('Individual coil weight shares'):
   st.caption('Equal shares = 1 for every coil. Enter relative weights when they differ; shares are normalized to the assigned total.')
   for c in m['coils']:c['share']=ninput(c['id']+' · relative weight share',c.get('share',1),'sf_share_'+c['id'],step=.25,minimum=0.)
@@ -433,6 +441,8 @@ def remove_lateral_constraint(ident):
 def analysis_panel(m):
  import streamlit as st
  st.button('Reset Analysis',key='sf_reset_analysis',on_click=reset_inputs,args=('Analysis',),width='stretch')
+ from simple_ui import method_control
+ if method_control(m):return
  a=m['analysis']
  a['elements']=int(bound_count('Mesh divisions per longest beam',min_value=8,max_value=400,value=int(a['elements']),step=8,persist_state="session", key='sf_mesh'))
  a['timoshenko']=bound_checkbox('Include shear deformation',value=a['timoshenko'],persist_state="session", key='sf_shear',help='Includes shear flexibility in the displacement calculation. Section-connectivity checks run in both settings.')
@@ -458,7 +468,7 @@ def analysis_panel(m):
      q['kind']=choose('Restraint type',['Displacement','Rotation','Displacement and rotation'],q['kind'],k+'_kind')
      st.button('Remove constraint',key=k+'_del',on_click=remove_lateral_constraint,args=(q['id'],))
   st.caption('The coupled model covers elastic bending. Rods and bearing contacts retain vertical force transfer. Eccentric-load torsion and lateral-torsional buckling require additional assessment.')
- else:st.caption('Simplified planar bending. This setting assumes the bending response stays in the vertical plane.')
+ else:st.caption('Planar bending. This setting assumes the bending response stays in the vertical plane.')
  st.info('Check mesh sensitivity by running the same model with progressively finer divisions. Compare peak stresses, vertical and lateral deflections, and rod/contact forces until they stabilize. Use Check mesh with finer divisions in Calculations for a direct comparison.')
  st.caption('Geometry transitions, coil centres, rods, lifting points and lateral constraints are inserted as extra mesh stations. Circle resolution controls the section-outline approximation separately.')
 
@@ -484,6 +494,7 @@ def material_panel(m):
  st.caption('44W default yield applies through 2.5 in thickness. B7 default strengths apply through 2.5 in rod diameter. Use the applicable material/test data for other sizes.')
  st.info('B7 is heat-treated. Its supplied-material strength does not verify a welded rod attachment or its heat-affected region.')
  with st.expander('Optional nominal-stress comparison'):
+  if m['analysis'].get('method')=='simplified':st.caption('Detailed method only. Set simplified limits under Analysis.')
   q=m['loading']
   q['allowable_beam']=ninput('Beam allowable bending stress (psi, blank or 0 = none)',q.get('allowable_beam',0),'sf_allow_beam',step=1000.,minimum=0.,format='%.1f') or 0.
   q['allowable_rod']=ninput('Rod allowable tensile stress (psi, blank or 0 = none)',q.get('allowable_rod',0),'sf_allow_rod',step=1000.,minimum=0.,format='%.1f') or 0.
@@ -499,6 +510,12 @@ def render_sidebar():
   with tabs[0]:selected=design_panel(m)
   with tabs[1]:loading_panel(m)
   with tabs[2]:material_panel(m)
+  if 'simple' in m['analysis']:
+   from simple_config import sync
+   sync(m,m['analysis']['simple'])
+   if m['analysis'].get('method')=='simplified':
+    from simple_ui import simplified_panel
+    with tabs[3]:simplified_panel(m)
   copy_request=st.session_state.pop('sf_copy_request',None)
   if copy_request and not has_errors():
    kind,ident=copy_request
@@ -600,6 +617,35 @@ def render_forces(s):
   else:st.write('No loaded direct beam-to-beam contacts.')
 
 
+def simple_inspector(m,bid):
+ import streamlit as st
+ from simple_analysis import sections
+ from shapely.errors import GEOSException
+ try:
+  g,_=preview_geometry(m)
+  ids=[b['id'] for b in m['beams'] if b.get('section_type')]
+  if not ids:return
+  active=st.session_state.get('sf_active_beam')
+  if active not in ids:st.session_state.sf_active_beam=bid if bid in ids else ids[0]
+  left,right=st.columns([3.15,1.2],gap='medium')
+  with right:
+   bid=st.radio('Inspect beam',ids,index=None,persist_state='session',key='sf_active_beam',horizontal=True)
+   sec=sections(m,bid)
+   x=ninput('Inspect at frame x (in)',(sec.x0+sec.x1)/2,'sf_inspect_'+bid+'_'+str(st.session_state.sf_epoch),minimum=sec.x0,maximum=sec.x1)
+   if x is None or has_errors():return
+   props,outline=sec.at(x)
+   if outline is not None:
+    st.image(section_svg(outline,props,bid+' · X='+num(x)+' in',color=beam_color(m,bid)),width='stretch')
+   else:st.caption('Manual properties without a section drawing.')
+   st.caption(f'A = {props.A:.6g} in² · I = {props.I:.6g} in⁴ · S min = {props.S:.6g} in³')
+  with left:
+   svg=frame_svg(g.model,g,True,inspect_x=x,inspect_beam=bid)
+   if svg:st.image(svg,width='stretch')
+   st.caption('The schematic shows the original design. The net section includes simplified cut radii and local holes at the inspection point. Check applied loads on the free-body diagrams.')
+ except (ValueError,KeyError,TypeError,ArithmeticError,GEOSException) as e:
+  st.caption('Complete the design to inspect the section. '+str(e))
+
+
 def render_app():
  import streamlit as st
  initialize_state()
@@ -612,11 +658,21 @@ def render_app():
  if any(q['beam'] is None for q in m['loads']):st.warning('Assign each additional load to a beam in Loading or remove the load.')
  if any(q['beam'] is None for q in m['analysis'].get('lateral_constraints',[])):
   st.warning('Unassigned lateral restraints are saved. Select a beam for each in Analysis before using restrained bending.')
- st.caption('Shipping-frame design · add beam layers as needed · automatic coil seats · inches / lbf / psi')
+ simplified=m['analysis'].get('method')=='simplified'
+ if not simplified:
+  st.caption('Detailed Frame Analysis · automatic coil seats · inches / lbf / psi')
+  if 'simple' in m['analysis']:
+   st.caption('Detailed mode uses the original design cuts, contacts and Loading inputs. The independent beam supports, web holes, radius overrides and separate water weight in simplified mode are inactive.')
  if has_errors():
   st.warning('Correct the highlighted entries to see results.')
   return
  render_editor(m,bid)
+ if simplified:
+  from simple_ui import render_simple
+  render_simple(m,calculate)
+  with st.expander('Design schematic and net section inspector',expanded=False):
+   simple_inspector(m,bid)
+  return
  try:
   g,incomplete=preview_geometry(m)
   missing=incomplete_inputs(m)
@@ -689,7 +745,7 @@ def render_app():
  cols=st.columns(4)
  for col,label,value in zip(cols,['Peak nominal bending stress','Max |vertical movement|','Maximum rod tension','Total applied frame load'],[num(peak['stress'],1)+' psi',num(disp,6)+' in',num(rodmax,2)+' lbf',num(s.checks['total_downward'],2)+' lbf']):col.metric(label,value)
  coupled=s.model['analysis'].get('coupled_bending',False)
- st.info(s.checks['bending_mode']+(' — free to bend sideways.' if coupled and s.model['analysis'].get('free_lateral',True) else ' — user-entered lateral constraints.' if coupled else ' — vertical-plane response assumed.'))
+ st.info(s.checks['bending_mode'].replace('Simplified planar bending','Planar bending')+(' — free to bend sideways.' if coupled and s.model['analysis'].get('free_lateral',True) else ' — user-entered lateral constraints.' if coupled else ' — vertical-plane response assumed.'))
  if coupled:
   if s.model['analysis'].get('free_lateral',True):
    st.caption('Lateral movement is relative to each member’s end-to-end chord.')
