@@ -1,1 +1,2 @@
 Passed. Fraction entry, original frame inputs, three project records, download, reload, upload and recalculation.
+Passed. All four calculator types in one file, both reference cases, method switching, a fractional edit, stale result clearing, frame JSON, three CSV exports, print report, save, download and reload.
